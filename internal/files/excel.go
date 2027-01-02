@@ -30,8 +30,9 @@ type workbook struct {
 	cells int
 	text  int // characters in every cell read so far, blank ones too
 	words []string
-	dates []bool // for each cell style, whether its numbers are days
-	zeros []int  // and how many digits it always shows, as 007 does
+	dates []bool     // for each cell style, whether its numbers are days
+	spans []dateSpan // and how much of the date its format shows
+	zeros []int      // and how many digits it always shows, as 007 does
 	first time.Time
 }
 
@@ -209,15 +210,53 @@ func (w *workbook) shared() error {
 	})
 }
 
+// dateSpan is how much of a date a format shows. A vial often prints only a
+// month and a year ("Dec-26"), and Excel then stores the first day of that
+// month: a day nobody wrote down.
+type dateSpan uint8
+
+const (
+	dateFull  dateSpan = iota // the day, or a time of day, which it also prints
+	dateMonth                 // month and year only, as mmm-yy does
+	dateYear                  // year only
+)
+
+// spanOf reads a format code, its quoted and bracketed parts already gone, as
+// the amount of the date it shows.
+func spanOf(code string) dateSpan {
+	switch {
+	case strings.Contains(code, "d"):
+		return dateFull
+	case strings.Contains(code, "m"):
+		return dateMonth
+	default:
+		return dateYear
+	}
+}
+
+// builtinSpan says how much of a date an Excel built-in format shows. Format 17
+// is mmm-yy, the one a month-and-year vial gets. The locale-specific ones, 27 to
+// 36 and 50 to 58, are left at the full date: some print a day, and some, such as
+// 27 in Simplified Chinese, only a year and a month, which the table cannot tell
+// apart, so a day they do not show is read as the first of the month.
+func builtinSpan(id int) dateSpan {
+	if id == 17 {
+		return dateMonth
+	}
+	return dateFull
+}
+
 func (w *workbook) styles() error {
-	own, pad, cells := map[int]bool{}, map[int]int{}, false
+	own, span, pad, cells := map[int]bool{}, map[int]dateSpan{}, map[int]int{}, false
 	return w.each("xl/styles.xml", func(t xml.Token) error {
 		switch t := t.(type) {
 		case xml.StartElement:
 			id, _ := strconv.Atoi(attr(t, "numFmtId"))
 			switch {
 			case t.Name.Local == "numFmt":
-				own[id] = strings.ContainsAny(strings.ToLower(quietDate.ReplaceAllString(attr(t, "formatCode"), "")), "yd")
+				code := strings.ToLower(quietDate.ReplaceAllString(attr(t, "formatCode"), ""))
+				own[id] = strings.ContainsAny(code, "yd")
+				span[id] = spanOf(code)
 				if f := attr(t, "formatCode"); strings.Trim(f, "0") == "" && len(f) <= 40 {
 					pad[id] = len(f)
 				}
@@ -227,6 +266,11 @@ func (w *workbook) styles() error {
 				w.zeros = append(w.zeros, pad[id])
 				custom, known := own[id]
 				w.dates = append(w.dates, known && custom || !known && (id >= 14 && id <= 17 || id == 22 || id >= 27 && id <= 36 || id >= 50 && id <= 58))
+				if custom {
+					w.spans = append(w.spans, span[id])
+				} else {
+					w.spans = append(w.spans, builtinSpan(id))
+				}
 			}
 		case xml.EndElement:
 			if t.Name.Local == "cellXfs" {
@@ -374,10 +418,18 @@ func (w *workbook) number(style int, v string) string {
 		}
 		day, part := math.Modf(n)
 		at := w.first.AddDate(0, 0, int(day)).Add(time.Duration(min(math.Round(part*86400), 86399)) * time.Second) // rounding never reaches the next day
-		if at.Hour()+at.Minute()+at.Second() == 0 {
-			return at.Format(time.DateOnly)
+		if at.Hour()+at.Minute()+at.Second() != 0 {
+			return at.Format(time.DateTime)
 		}
-		return at.Format(time.DateTime)
+		// A format with no day keeps none: the number behind "Dec-26" is the
+		// first of the month, and the vial is good to the end of it.
+		switch w.spans[style] {
+		case dateMonth:
+			return at.Format("2006-01")
+		case dateYear:
+			return at.Format("2006")
+		}
+		return at.Format(time.DateOnly)
 	case n == float64(int64(n)) && n < 1e15 && n > -1e15:
 		s := strconv.FormatInt(int64(n), 10)
 		if n >= 0 && style >= 0 && style < len(w.zeros) {

@@ -595,6 +595,32 @@ func TestExcelShowsWhatAPersonSees(t *testing.T) {
 	}
 }
 
+func TestAVialThatPrintsNoDayKeepsNone(t *testing.T) {
+	// Excel stores 1 December 2026 for a vial printed "Dec-26" (built-in
+	// format 17), and 1 January for a vial printed with the year alone. Those
+	// days were never written, so they must not reach the rules.
+	const firstOfDecember2026 = `<v>46357</v>`
+	for name, x := range map[string]struct{ style, want, not string }{
+		"month and year only": {`<xf numFmtId="17"/>`, `"2026-12"`, "2026-12-01"},
+		"a full date stays":   {`<xf numFmtId="14"/>`, `"2026-12-01"`, ""},
+		"a year alone":        {`<xf numFmtId="170"/>`, `"2026"`, "2026-12-01"},
+	} {
+		parts := book(headed + `<row r="2"><c r="A2" t="str"><v>Obi</v></c><c r="B2" s="1">` + firstOfDecember2026 + `</c></row>`)
+		parts["xl/styles.xml"] = `<styleSheet><numFmts><numFmt numFmtId="170" formatCode="yyyy"/></numFmts><cellXfs><xf numFmtId="0"/>` + x.style + `</cellXfs></styleSheet>`
+		f, err := Read("", packed(t, parts))
+		if err != nil {
+			t.Fatal(name, err)
+		}
+		got := string(f.Docs[0].Raw)
+		if !strings.Contains(got, x.want) {
+			t.Error(name, "wanted", x.want, got)
+		}
+		if x.not != "" && strings.Contains(got, x.not) {
+			t.Error(name, "kept", x.not, got)
+		}
+	}
+}
+
 func TestARegisterHasALimit(t *testing.T) {
 	_, err := Read("", []byte("Surname,Sex\n"+strings.Repeat("Obi,F\n", maxPeople+1)))
 	if err == nil || !strings.Contains(err.Error(), "200,000") {

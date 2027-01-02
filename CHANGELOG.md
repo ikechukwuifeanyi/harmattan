@@ -24,6 +24,7 @@ Versions follow [Semantic Versioning](https://semver.org). Within version 1:
 - `harmattan`, `serve`, `demo` and the practice server open with the logo in a terminal. The container's log starts with it too, as plain text. The log of `harmattan live` is the same as before.
 
 ### Fixed
+- A vial whose label prints only a month and a year, such as `Dec-26`, now keeps that month and year and no day. Excel stores the first of that month behind the label, so a dose given later in the month was rejected as expired (`NG-VAX-002`).
 - The five area names that two states share, such as `Surulere`, stay in `district` when the state does not have that area, so `Kano` with `Surulere` is rejected as a place that is not in that state (`NG-PLACE-003`); other areas in the wrong state were already rejected. It was dropped into the free text, where no rule looked. An area named with no state still goes there, since the name alone does not say which state's area it is.
 - A table with a patient or vaccine heading that Harmattan cannot read now stops a folder check instead of being left out. Date-format, sex and NIN details in brackets are ignored; other parenthetical text stays distinct, and vaccine dose numbers remain meaningful.
 - Files from two clinics that both have a `Patient/1` no longer mix up their children. A right dose could be rejected, and a dose dated before birth could be let through.
